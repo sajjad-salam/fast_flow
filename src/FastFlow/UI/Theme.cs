@@ -1,30 +1,65 @@
 using System.Drawing.Drawing2D;
 using System.Drawing.Text;
+using Microsoft.Win32;
 using static FastFlow.Native.NativeMethods;
 
 namespace FastFlow.UI;
 
 /// <summary>
-/// FastFlow's look, after typeless.com: a white canvas, soft grey rounded cards, near-black pill
-/// buttons, Inter type and black / grey two-tone text.
+/// FastFlow's look: the colours of the current <see cref="Palette"/>, Inter type, and helpers to draw in that style.
 /// </summary>
 internal static class Theme
 {
-    public static readonly Color Background = Color.White;
-    public static readonly Color Card = Color.FromArgb(245, 245, 245);
-    public static readonly Color Ink = Color.FromArgb(17, 17, 17);
-    public static readonly Color Muted = Color.FromArgb(136, 136, 136);
-    public static readonly Color Line = Color.FromArgb(236, 236, 236);
-    public static readonly Color Primary = Color.FromArgb(29, 26, 26);
-    public static readonly Color PrimaryHover = Color.FromArgb(58, 54, 54);
-    public static readonly Color PrimaryDisabled = Color.FromArgb(190, 188, 188);
-    public static readonly Color Track = Color.FromArgb(214, 214, 214);
-    public static readonly Color Warning = Color.FromArgb(196, 106, 16);
+    /// <summary>Setting that follows the Windows light / dark mode instead of naming a theme.</summary>
+    public const string Automatic = "Automatic";
 
-    /// <summary>Translucent grey of the site's chips (rgba(119,119,119,.1)), so it reads on white and on cards.</summary>
-    public static readonly Color Chip = Color.FromArgb(26, 119, 119, 119);
-    public static readonly Color ChipHover = Color.FromArgb(46, 119, 119, 119);
-    public static readonly Color ChipPressed = Color.FromArgb(64, 119, 119, 119);
+    public static Palette Current { get; private set; } = Palette.Pearl;
+
+    /// <summary>Raised after <see cref="Current"/> changed.</summary>
+    public static event Action? Changed;
+
+    public static Color Background => Current.Top;
+    public static Color Ink => Current.Ink;
+    public static Color Muted => Current.Muted;
+    public static Color Accent => Current.Accent;
+    public static Color OnAccent => Current.OnAccent;
+    public static Color Warning => Current.Warning;
+    public static Color Line => Current.Line;
+
+    /// <summary>Solid background of text boxes, tables and other places to read or type.</summary>
+    public static Color Field => Current.Field;
+
+    /// <summary>Translucent key caps, readable on glass and on fields.</summary>
+    public static Color Chip => Color.FromArgb(Current.Dark ? 34 : 20, Ink);
+
+    /// <summary>The theme a setting stands for; unknown names count as <see cref="Automatic"/>.</summary>
+    public static Palette Resolve(string setting) =>
+        Palette.All.FirstOrDefault(p => string.Equals(p.Name, setting, StringComparison.OrdinalIgnoreCase))
+        ?? (WindowsUsesDarkMode() ? Palette.Midnight : Palette.Pearl);
+
+    public static void Use(Palette palette)
+    {
+        if (Current == palette)
+            return;
+        Current = palette;
+        Changed?.Invoke();
+    }
+
+    private static bool WindowsUsesDarkMode()
+    {
+        try
+        {
+            using var key = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize");
+            return key?.GetValue("AppsUseLightTheme") is 0;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    public static Color Mix(Color a, Color b, float t) => Color.FromArgb(
+        (int)(a.R + (b.R - a.R) * t), (int)(a.G + (b.G - a.G) * t), (int)(a.B + (b.B - a.B) * t));
 
     private static readonly string Family = Installed("Inter") ? "Inter" : "Segoe UI";
     private static readonly string MediumFamily = Installed("Inter Medium") ? "Inter Medium" : "Segoe UI Semibold";
@@ -75,12 +110,12 @@ internal static class Theme
         g.FillPath(brush, path);
     }
 
-    /// <summary>The FastFlow mark: two forward chevrons on a dark rounded square.</summary>
-    public static void DrawLogo(Graphics g, RectangleF r)
+    /// <summary>The FastFlow mark: two forward chevrons on a rounded square.</summary>
+    public static void DrawLogo(Graphics g, RectangleF r, Color square, Color chevrons)
     {
         g.SmoothingMode = SmoothingMode.AntiAlias;
-        FillRounded(g, Primary, r, r.Width * 0.3f);
-        using var pen = new Pen(Color.White, r.Width * 0.12f)
+        FillRounded(g, square, r, r.Width * 0.3f);
+        using var pen = new Pen(chevrons, r.Width * 0.12f)
         {
             StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round,
         };
@@ -99,7 +134,7 @@ internal static class Theme
     {
         using var bitmap = new Bitmap(64, 64);
         using (var g = Graphics.FromImage(bitmap))
-            DrawLogo(g, new RectangleF(2, 2, 60, 60));
+            DrawLogo(g, new RectangleF(2, 2, 60, 60), Palette.Pearl.Accent, Palette.Pearl.OnAccent);
         var handle = bitmap.GetHicon();
         try
         {
@@ -111,7 +146,7 @@ internal static class Theme
         }
     }
 
-    /// <summary>White window with Inter text; on Windows 11 also a white title bar so it blends into the page.</summary>
+    /// <summary>What every FastFlow window has in common; <see cref="GlassForm"/> does the rest.</summary>
     public static void Apply(Form form)
     {
         form.AutoScaleDimensions = new SizeF(96, 96);
@@ -120,20 +155,52 @@ internal static class Theme
         form.ForeColor = Ink;
         form.Font = Body;
         form.Icon = AppIcon;
-        form.HandleCreated += (_, _) => StyleTitleBar(form.Handle);
+        form.HandleCreated += (_, _) => StyleTitleBar(form);
     }
 
-    private static void StyleTitleBar(IntPtr hwnd)
+    /// <summary>On Windows 11, gives the title bar the colour of the window so they blend.</summary>
+    public static void StyleTitleBar(Form form)
     {
-        // Ignored before Windows 11, which keeps its default title bar.
-        var caption = ColorTranslator.ToWin32(Background);
-        var text = ColorTranslator.ToWin32(Ink);
-        var border = ColorTranslator.ToWin32(Color.FromArgb(222, 222, 222));
-        var corners = DWMWCP_ROUND;
-        DwmSetWindowAttribute(hwnd, DWMWA_CAPTION_COLOR, ref caption, sizeof(int));
-        DwmSetWindowAttribute(hwnd, DWMWA_TEXT_COLOR, ref text, sizeof(int));
-        DwmSetWindowAttribute(hwnd, DWMWA_BORDER_COLOR, ref border, sizeof(int));
-        DwmSetWindowAttribute(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, ref corners, sizeof(int));
+        // Attributes a Windows version doesn't know are ignored.
+        void Set(int attribute, int value) => DwmSetWindowAttribute(form.Handle, attribute, ref value, sizeof(int));
+        Set(DWMWA_USE_IMMERSIVE_DARK_MODE, Current.Dark ? 1 : 0);
+        Set(DWMWA_CAPTION_COLOR, ColorTranslator.ToWin32(Background));
+        Set(DWMWA_TEXT_COLOR, ColorTranslator.ToWin32(Ink));
+        Set(DWMWA_BORDER_COLOR, form.FormBorderStyle == FormBorderStyle.None
+            ? DWMWA_COLOR_NONE : ColorTranslator.ToWin32(Mix(Background, Ink, 0.16f)));
+        Set(DWMWA_WINDOW_CORNER_PREFERENCE, form.FormBorderStyle == FormBorderStyle.None ? DWMWCP_DONOTROUND : DWMWCP_ROUND);
+    }
+
+    /// <summary>Colours the controls below <paramref name="parent"/>, including the standard ones that can't be glass.</summary>
+    public static void StyleControls(Control parent)
+    {
+        foreach (Control control in parent.Controls)
+        {
+            switch (control)
+            {
+                case IThemed themed:
+                    themed.ApplyTheme();
+                    break;
+                case ComboBox combo:
+                    combo.FlatStyle = FlatStyle.Flat;
+                    (combo.BackColor, combo.ForeColor) = (Field, Ink);
+                    break;
+                case NumericUpDown number:
+                    number.BorderStyle = BorderStyle.FixedSingle;
+                    (number.BackColor, number.ForeColor) = (Field, Ink);
+                    break;
+                case ListBox or TextBoxBase:
+                    (control.BackColor, control.ForeColor) = (Field, Ink);
+                    break;
+            }
+            if (control is ComboBox or ListBox or TextBoxBase or ScrollBar)
+            {
+                // Gives the control a dark or light scroll bar.
+                if (control.IsHandleCreated)
+                    SetWindowTheme(control.Handle, Current.Dark ? "DarkMode_Explorer" : "Explorer", null);
+            }
+            StyleControls(control);
+        }
     }
 
     /// <summary>Right-aligned row of dialog buttons, shown left to right in the order given.</summary>
@@ -146,13 +213,13 @@ internal static class Theme
         };
         for (var i = buttons.Length - 1; i >= 0; i--)
         {
-            buttons[i].Margin = new Padding(i == 0 ? 0 : 8, 0, 0, 0);
+            buttons[i].Margin = new Padding(i == 0 ? 0 : 2, 0, 0, 0);
             row.Controls.Add(buttons[i]);
         }
         return row;
     }
 
-    /// <summary>Tray menu in the same style: white, hairline border, rounded grey highlight.</summary>
+    /// <summary>Tray menu in the same style: hairline border, rounded highlight.</summary>
     public static void Apply(ContextMenuStrip menu)
     {
         menu.Renderer = new MenuRenderer();
@@ -172,7 +239,7 @@ internal static class Theme
                 return;
             e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
             var scale = e.Item.Owner?.DeviceDpi / 96f ?? 1;
-            FillRounded(e.Graphics, Card, new RectangleF(2, 1, e.Item.Width - 4, e.Item.Height - 2), 6 * scale);
+            FillRounded(e.Graphics, Current.Selection, new RectangleF(2, 1, e.Item.Width - 4, e.Item.Height - 2), 6 * scale);
         }
 
         protected override void OnRenderItemCheck(ToolStripItemImageRenderEventArgs e)
@@ -197,14 +264,14 @@ internal static class Theme
 
     private sealed class MenuColors : ProfessionalColorTable
     {
-        public override Color ToolStripDropDownBackground => Background;
-        public override Color ImageMarginGradientBegin => Background;
-        public override Color ImageMarginGradientMiddle => Background;
-        public override Color ImageMarginGradientEnd => Background;
-        public override Color MenuBorder => Color.FromArgb(222, 222, 222);
-        public override Color MenuItemBorder => Card;
-        public override Color MenuItemSelected => Card;
+        public override Color ToolStripDropDownBackground => Field;
+        public override Color ImageMarginGradientBegin => Field;
+        public override Color ImageMarginGradientMiddle => Field;
+        public override Color ImageMarginGradientEnd => Field;
+        public override Color MenuBorder => Mix(Field, Ink, 0.16f);
+        public override Color MenuItemBorder => Current.Selection;
+        public override Color MenuItemSelected => Current.Selection;
         public override Color SeparatorDark => Line;
-        public override Color SeparatorLight => Background;
+        public override Color SeparatorLight => Field;
     }
 }

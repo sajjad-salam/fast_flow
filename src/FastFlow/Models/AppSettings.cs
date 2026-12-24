@@ -26,4 +26,7 @@ public sealed class AppSettings
 
     /// <summary>Use a matching window that is already open instead of launching a new instance.</summary>
     public bool ReuseOpenWindows { get; set; } = true;
+
+    /// <summary>Name of the colour theme, or "Automatic" to follow the Windows light / dark mode.</summary>
+    public string Theme { get; set; } = "Automatic";
 }

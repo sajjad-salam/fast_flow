@@ -8,7 +8,7 @@ using static FastFlow.Native.NativeMethods;
 
 namespace FastFlow.UI;
 
-internal sealed class MainForm : Form
+internal sealed class MainForm : GlassForm
 {
     /// <summary>Broadcast by a second FastFlow instance to bring this one out of the tray.</summary>
     public static readonly int ShowManagerMessage = RegisterWindowMessage("FastFlow.ShowManager");
@@ -32,11 +32,7 @@ internal sealed class MainForm : Form
     private const int SwitcherHotkeyId = 0xB001;
     private bool _switcherHotkeyRegistered;
 
-    private readonly ListBox _list = new()
-    {
-        Dock = DockStyle.Fill, IntegralHeight = false, BorderStyle = BorderStyle.None,
-        DrawMode = DrawMode.OwnerDrawFixed, BackColor = Theme.Card,
-    };
+    private readonly GlassList _list = new() { Dock = DockStyle.Fill };
     private readonly DataGridView _grid = new()
     {
         Dock = DockStyle.Fill,
@@ -48,28 +44,38 @@ internal sealed class MainForm : Form
     private readonly TextBox _log = new()
     {
         Dock = DockStyle.Fill, Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Vertical,
-        BorderStyle = BorderStyle.None, BackColor = Theme.Card, ForeColor = Color.FromArgb(90, 90, 90), Font = Theme.Mono,
+        BorderStyle = BorderStyle.None, Font = Theme.Mono,
     };
     private readonly ToggleSwitch _closeOthers = new() { Text = "Close all open apps before running" };
     private readonly ToggleSwitch _minimize = new()
     {
-        Text = "Minimize them instead (faster switching)", Margin = new Padding(47, 0, 0, 4),
+        Text = "Minimize them instead (faster switching)", Margin = new Padding(26, 1, 0, 1),
     };
-    private readonly PillButton _modeShortcut = new() { Radius = 12, Margin = new Padding(47, 0, 0, 6), Font = Theme.SmallMedium };
+    private readonly PillButton _modeShortcut = new() { Margin = new Padding(26, 0, 0, 0), Font = Theme.SmallMedium };
     private readonly PillButton _switcherShortcut = new();
+    private readonly PillButton _themeButton = new();
     private readonly ToggleSwitch _reuse = new() { Text = "Reuse windows that are already open" };
     private readonly ToggleSwitch _startup = new() { Text = "Start with Windows" };
     private readonly ToolTip _tips = new();
 
-    private readonly TwoToneLabel _listTitle = new() { Font = Theme.Heading, ForeColor = Theme.Ink, Strong = "Workflows" };
+    private readonly TwoToneLabel _listTitle = new() { Font = Theme.Heading, Strong = "Workflows" };
     private readonly Label _emptyList = new()
     {
-        Dock = DockStyle.Top, AutoSize = true, ForeColor = Theme.Muted, Padding = new Padding(0, 8, 0, 0),
+        Dock = DockStyle.Top, AutoSize = true,
         Text = "No workflows yet. Arrange your apps across your desktops, then capture them.",
         MaximumSize = new Size(300, 0),
     };
-    private readonly Label _title = new() { AutoSize = true, Font = Theme.Title, ForeColor = Theme.Ink, Margin = Padding.Empty };
-    private readonly Label _summary = new() { AutoSize = true, ForeColor = Theme.Muted, Margin = new Padding(0, 6, 0, 0) };
+    private readonly Label _title = new() { AutoSize = true, Font = Theme.Title, Margin = Padding.Empty };
+    private readonly Label _summary = new() { AutoSize = true, Margin = new Padding(0, 6, 0, 0) };
+    private readonly Label _gridHint = new()
+    {
+        AutoSize = true, Font = Theme.Small, Margin = new Padding(2, 0, 0, 8),
+        Text = "Windows in this workflow  ·  edit cells to tweak, uncheck Enabled to skip a window",
+    };
+    private readonly Label _desktopStatus = new()
+    {
+        AutoSize = true, Font = Theme.Small, MaximumSize = new Size(290, 0), Margin = new Padding(4, 6, 0, 0),
+    };
     private readonly FlowLayoutPanel _actions = new()
     {
         Dock = DockStyle.Fill, AutoSize = true, Margin = new Padding(0, 16, 0, 4),
@@ -99,21 +105,23 @@ internal sealed class MainForm : Form
         _autoRunName = autoRunName;
         _startHidden = startInTray && autoRunName == null;
         _settings = _store.LoadSettings();
-
-        Theme.Apply(this);
+        Theme.Use(Theme.Resolve(_settings.Theme));
         Text = "FastFlow";
         Width = 1280;
         Height = 880;
-        MinimumSize = new Size(940, 640);
+        MinimumSize = new Size(940, 720);
         StartPosition = FormStartPosition.CenterScreen;
 
         _workflows = new BindingList<Workflow>(LoadWorkflows());
-        _list.DataSource = _workflows;
+        _list.Items = _workflows;
         _list.SelectedIndexChanged += (_, _) => ShowSelected();
-        _list.DoubleClick += async (_, _) => await RunSelectedAsync();
-        _list.DrawItem += DrawWorkflow;
-        _list.Resize += (_, _) => _list.Invalidate();
-        _workflows.ListChanged += (_, _) => ShowListState();
+        _list.ItemDoubleClick += async _ => await RunSelectedAsync();
+        _list.DrawItem = DrawWorkflow;
+        _workflows.ListChanged += (_, _) =>
+        {
+            _list.ItemsChanged();
+            ShowListState();
+        };
 
         StyleGrid();
         _grid.CurrentCellDirtyStateChanged += (_, _) =>
@@ -123,6 +131,16 @@ internal sealed class MainForm : Form
                 _grid.CommitEdit(DataGridViewDataErrorContexts.Commit);
         };
         _grid.CellValueChanged += (_, e) => { if (e.RowIndex >= 0) SaveAll(); };
+        _grid.Paint += (_, e) =>
+        {
+            // The corner between the two scroll bars is always light grey otherwise.
+            var bars = _grid.Controls.OfType<ScrollBar>().Where(b => b.Visible).ToList();
+            if (bars.Count < 2)
+                return;
+            using var brush = new SolidBrush(Theme.Field);
+            e.Graphics.FillRectangle(brush, Rectangle.FromLTRB(bars.OfType<VScrollBar>().First().Left,
+                bars.OfType<HScrollBar>().First().Top, _grid.Width, _grid.Height));
+        };
         _grid.DataError += (_, e) => { e.ThrowException = false; };
         _grid.DataBindingComplete += (_, _) =>
         {
@@ -145,7 +163,7 @@ internal sealed class MainForm : Form
         var desktopFlow = AddButton("New desktop flow", async () => await CaptureDesktopFlowAsync(replace: null),
             needsSelection: false);
         desktopFlow.Anchor = AnchorStyles.Right;
-        desktopFlow.Margin = new Padding(0, 0, 10, 0);
+        desktopFlow.Margin = new Padding(0, 0, 4, 0);
         _tips.SetToolTip(desktopFlow, "Record one or two open apps and a desktop number. Running it takes you to that desktop "
                                       + "(creating it if needed) and opens the apps there, without closing or minimizing anything.");
         _runButton = AddButton("Run workflow", RunSelectedAsync, primary: true);
@@ -169,27 +187,33 @@ internal sealed class MainForm : Form
         brand.Controls.Add(new Label { Text = "FastFlow", AutoSize = true, Font = Theme.Brand, Margin = Padding.Empty });
         var header = new TableLayoutPanel
         {
-            Dock = DockStyle.Fill, AutoSize = true, ColumnCount = 2, RowCount = 2, Margin = new Padding(0, 0, 0, 20),
+            Dock = DockStyle.Fill, AutoSize = true, ColumnCount = 2, RowCount = 2, Margin = new Padding(10, 0, 4, 10),
         };
         header.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         header.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         header.Controls.Add(brand, 0, 0);
         ShowSwitcherShortcut();
-        _switcherShortcut.Margin = new Padding(0, 0, 10, 0);
+        _switcherShortcut.Margin = new Padding(0, 0, 4, 0);
         _switcherShortcut.Click += (_, _) => SetSwitcherShortcut();
         _tips.SetToolTip(_switcherShortcut, "Press this shortcut anywhere, type a few letters of a workflow and press Enter. "
                                             + "Shortcut then Enter goes back to the workflow you ran before. Click to change it.");
+        _themeButton.Anchor = AnchorStyles.Right;
+        _themeButton.Margin = new Padding(0, 0, 4, 0);
+        _themeButton.Click += (_, _) => ThemePicker.Show(this, _settings.Theme, SetTheme);
+        _tips.SetToolTip(_themeButton, "Change the colours of FastFlow.");
+        _switcherShortcut.Anchor = AnchorStyles.Right;
         var headerActions = new FlowLayoutPanel
         {
             AutoSize = true, WrapContents = false, Anchor = AnchorStyles.Right, Margin = Padding.Empty,
         };
+        headerActions.Controls.Add(_themeButton);
         headerActions.Controls.Add(_switcherShortcut);
         headerActions.Controls.Add(desktopFlow);
         headerActions.Controls.Add(capture);
         header.Controls.Add(headerActions, 1, 0);
         var hero = new TwoToneLabel
         {
-            Font = Theme.Hero, ForeColor = Theme.Ink, Margin = new Padding(0, 16, 0, 0),
+            Font = Theme.Hero, Margin = new Padding(0, 16, 0, 0),
             Strong = "Save your workspace,", Soft = " restore it in one click",
         };
         header.Controls.Add(hero, 0, 1);
@@ -198,9 +222,9 @@ internal sealed class MainForm : Form
         // Left column: the workflows, then the options.
         var listHeader = new Panel { Dock = DockStyle.Top, Height = 34 };
         listHeader.Controls.Add(_listTitle);
-        var listCard = new Card { Dock = DockStyle.Fill, Padding = new Padding(14, 18, 14, 14), Margin = new Padding(0, 0, 16, 16) };
-        _listTitle.Location = new Point(6, 0);
-        _emptyList.Padding = new Padding(6, 0, 0, 0);
+        var listCard = new Card { Dock = DockStyle.Fill, Padding = new Padding(18, 24, 18, 18) };
+        _listTitle.Location = new Point(10, 0);
+        _emptyList.Padding = new Padding(10, 0, 0, 0);
         listCard.Controls.Add(_list);
         listCard.Controls.Add(_emptyList);
         listCard.Controls.Add(listHeader);
@@ -225,7 +249,7 @@ internal sealed class MainForm : Form
         _tips.SetToolTip(_reuse, "Keeps a window of an app the workflow also uses and moves it into place instead of relaunching it.");
         _tips.SetToolTip(_startup, "Starts FastFlow hidden in the tray at sign-in, so workflow shortcuts always work.");
 
-        var keepOpen = new PillButton { Radius = 12, Margin = new Padding(47, 0, 0, 6), Font = Theme.SmallMedium };
+        var keepOpen = new PillButton { Margin = new Padding(26, 0, 0, 0), Font = Theme.SmallMedium };
         void ShowKeepOpenCount() => keepOpen.Text = $"Apps to keep open ({_settings.KeepOpenApps.Count})...";
         ShowKeepOpenCount();
         keepOpen.Enabled = _closeOthers.Checked;
@@ -241,20 +265,16 @@ internal sealed class MainForm : Form
         };
 
         var options = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, WrapContents = false };
-        options.Controls.Add(new Label { Text = "Options", AutoSize = true, Font = Theme.Heading, Margin = new Padding(0, 0, 0, 8) });
+        options.Controls.Add(new Label { Text = "Options", AutoSize = true, Font = Theme.Heading, Margin = new Padding(4, 0, 0, 6) });
         options.Controls.Add(_closeOthers);
         options.Controls.Add(_minimize);
         options.Controls.Add(_modeShortcut);
         options.Controls.Add(keepOpen);
         options.Controls.Add(_reuse);
         options.Controls.Add(_startup);
-        options.Controls.Add(new Label
-        {
-            Text = _desktops.Status, AutoSize = true, Font = Theme.Small, MaximumSize = new Size(290, 0),
-            Margin = new Padding(0, 8, 0, 0),
-            ForeColor = _desktops.CanMoveWindows ? Theme.Muted : Theme.Warning,
-        });
-        var optionsCard = new Card { Dock = DockStyle.Fill, Margin = new Padding(0, 0, 16, 0) };
+        _desktopStatus.Text = _desktops.Status;
+        options.Controls.Add(_desktopStatus);
+        var optionsCard = new Card { Dock = DockStyle.Fill, Padding = new Padding(22, 24, 16, 12) };
         optionsCard.Controls.Add(options);
 
         // Right column: the selected workflow, then the activity log.
@@ -264,7 +284,7 @@ internal sealed class MainForm : Form
         };
         titleBlock.Controls.Add(_title);
         titleBlock.Controls.Add(_summary);
-        var gridCard = new Card { Dock = DockStyle.Fill, Fill = Color.White, Radius = 18, Padding = new Padding(8, 6, 8, 8) };
+        var gridCard = new Card { Dock = DockStyle.Fill, Solid = true, Radius = 18, Padding = new Padding(8, 6, 8, 8) };
         gridCard.Controls.Add(_grid);
         var detail = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 4 };
         detail.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
@@ -277,38 +297,38 @@ internal sealed class MainForm : Form
         detail.Controls.Add(_runButton, 1, 0);
         detail.Controls.Add(_actions, 0, 1);
         detail.SetColumnSpan(_actions, 2);
-        var gridHint = new Label
-        {
-            AutoSize = true, Font = Theme.Small, ForeColor = Theme.Muted, Margin = new Padding(2, 0, 0, 8),
-            Text = "Windows in this workflow  ·  edit cells to tweak, uncheck Enabled to skip a window",
-        };
-        detail.Controls.Add(gridHint, 0, 2);
-        detail.SetColumnSpan(gridHint, 2);
+        detail.Controls.Add(_gridHint, 0, 2);
+        detail.SetColumnSpan(_gridHint, 2);
         detail.Controls.Add(gridCard, 0, 3);
         detail.SetColumnSpan(gridCard, 2);
-        var detailCard = new Card { Dock = DockStyle.Fill, Padding = new Padding(24, 22, 20, 20), Margin = new Padding(0, 0, 0, 16) };
+        var detailCard = new Card { Dock = DockStyle.Fill, Padding = new Padding(30, 28, 26, 26) };
         detailCard.Controls.Add(detail);
 
-        var logCard = new Card { Dock = DockStyle.Fill, Padding = new Padding(20, 18, 8, 12) };
-        logCard.Controls.Add(_log);
+        var logCard = new Card { Dock = DockStyle.Fill, Padding = new Padding(26, 24, 26, 26) };
+        logCard.Controls.Add(new FieldBox(_log, 100, 100) { Dock = DockStyle.Fill, Padding = new Padding(14, 10, 6, 10) });
         logCard.Controls.Add(new Label
         {
             Text = "Activity", AutoSize = true, Font = Theme.Heading, Dock = DockStyle.Top, Padding = new Padding(0, 0, 0, 10),
         });
 
-        var body = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 2 };
-        body.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 350));
+        static TableLayoutPanel Column(Control top, Control bottom, RowStyle bottomRow)
+        {
+            var column = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2, Margin = Padding.Empty };
+            column.RowStyles.Add(new RowStyle(SizeType.Percent, 70));
+            column.RowStyles.Add(bottomRow);
+            column.Controls.Add(top, 0, 0);
+            column.Controls.Add(bottom, 0, 1);
+            return column;
+        }
+        var body = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1, Margin = Padding.Empty };
+        body.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 384));
         body.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        body.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-        body.RowStyles.Add(new RowStyle(SizeType.Absolute, 300));
-        body.Controls.Add(listCard, 0, 0);
-        body.Controls.Add(optionsCard, 0, 1);
-        body.Controls.Add(detailCard, 1, 0);
-        body.Controls.Add(logCard, 1, 1);
+        body.Controls.Add(Column(listCard, optionsCard, new RowStyle(SizeType.Absolute, 338)), 0, 0);
+        body.Controls.Add(Column(detailCard, logCard, new RowStyle(SizeType.Percent, 30)), 1, 0);
 
         var root = new TableLayoutPanel
         {
-            Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2, Padding = new Padding(28, 18, 28, 28),
+            Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2, Padding = new Padding(20, 18, 20, 20),
         };
         root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         root.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
@@ -327,18 +347,54 @@ internal sealed class MainForm : Form
         DpiChanged += (_, _) => BeginInvoke(ApplyDpiMetrics);
         Shown += async (_, _) => await AutoRunAsync();
         FormClosing += OnFormClosing;
+        SystemEvents.UserPreferenceChanged += OnWindowsPreferenceChanged;
 
         SetUpTray();
+        ApplyTheme();
         ShowListState();
         ShowSelected();
         Log($"Workflows are stored in {_store.FilePath}");
         Log($"Log file: {FileLog.FilePath}");
     }
 
+    protected override void ApplyTheme()
+    {
+        base.ApplyTheme();
+        _emptyList.ForeColor = _summary.ForeColor = _gridHint.ForeColor = Theme.Muted;
+        _desktopStatus.ForeColor = _desktops.CanMoveWindows ? Theme.Muted : Theme.Warning;
+        _themeButton.Text = $"Theme: {Theme.Current.Name}";
+        StyleGrid();
+    }
+
+    private void SetTheme(string setting)
+    {
+        if (_settings.Theme != setting)
+        {
+            _settings.Theme = setting;
+            SaveSettings();
+        }
+        ShowTheme();
+    }
+
+    /// <summary>Switches to the theme in the settings, fading over from the current one.</summary>
+    private void ShowTheme()
+    {
+        var palette = Theme.Resolve(_settings.Theme);
+        if (palette != Theme.Current)
+            ThemeTransition.Run(Application.OpenForms.OfType<GlassForm>().ToList(), () => Theme.Use(palette));
+    }
+
+    private void OnWindowsPreferenceChanged(object sender, UserPreferenceChangedEventArgs e)
+    {
+        // Windows switched between light and dark mode, which the Automatic theme follows.
+        if (e.Category == UserPreferenceCategory.General && IsHandleCreated)
+            BeginInvoke(ShowTheme);
+    }
+
     private void StyleGrid()
     {
         _grid.BorderStyle = BorderStyle.None;
-        _grid.BackgroundColor = Color.White;
+        _grid.BackgroundColor = Theme.Field;
         _grid.GridColor = Theme.Line;
         _grid.CellBorderStyle = DataGridViewCellBorderStyle.SingleHorizontal;
         _grid.ColumnHeadersBorderStyle = DataGridViewHeaderBorderStyle.None;
@@ -346,14 +402,14 @@ internal sealed class MainForm : Form
         _grid.EnableHeadersVisualStyles = false;
         _grid.ColumnHeadersDefaultCellStyle = new DataGridViewCellStyle
         {
-            BackColor = Color.White, ForeColor = Theme.Muted, Font = Theme.SmallMedium,
-            SelectionBackColor = Color.White, SelectionForeColor = Theme.Muted,
+            BackColor = Theme.Field, ForeColor = Theme.Muted, Font = Theme.SmallMedium,
+            SelectionBackColor = Theme.Field, SelectionForeColor = Theme.Muted,
             Padding = new Padding(6, 0, 6, 0), WrapMode = DataGridViewTriState.False,
         };
         _grid.DefaultCellStyle = new DataGridViewCellStyle
         {
-            BackColor = Color.White, ForeColor = Theme.Ink, Font = Theme.Body,
-            SelectionBackColor = Theme.Card, SelectionForeColor = Theme.Ink,
+            BackColor = Theme.Field, ForeColor = Theme.Ink, Font = Theme.Body,
+            SelectionBackColor = Theme.Current.Selection, SelectionForeColor = Theme.Ink,
             Padding = new Padding(6, 0, 6, 0),
         };
     }
@@ -361,7 +417,7 @@ internal sealed class MainForm : Form
     /// <summary>Row and item heights in device pixels; the layout itself is scaled by WinForms.</summary>
     private void ApplyDpiMetrics()
     {
-        _list.ItemHeight = Math.Min(255, LogicalToDeviceUnits(64));
+        _list.ItemHeight = LogicalToDeviceUnits(64);
         _grid.ColumnHeadersHeight = LogicalToDeviceUnits(38);
         _grid.RowTemplate.Height = LogicalToDeviceUnits(36);
         ShowSelected();
@@ -384,19 +440,12 @@ internal sealed class MainForm : Form
         _runButton.Text = _running ? "Running..." : "Run workflow";
     }
 
-    private void DrawWorkflow(object? sender, DrawItemEventArgs e)
+    private void DrawWorkflow(Graphics g, Rectangle bounds, object entry)
     {
-        var g = e.Graphics;
-        using (var back = new SolidBrush(_list.BackColor))
-            g.FillRectangle(back, e.Bounds);
-        if (e.Index < 0 || e.Index >= _list.Items.Count || _list.Items[e.Index] is not Workflow wf)
-            return;
-
+        var wf = (Workflow)entry;
         int Px(int value) => _list.LogicalToDeviceUnits(value);
         g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
-        var item = Rectangle.Inflate(e.Bounds, 0, -Px(3));
-        if ((e.State & DrawItemState.Selected) != 0)
-            Theme.FillRounded(g, Color.White, item, Px(16));
+        var item = Rectangle.Inflate(bounds, -Px(4), -Px(3));
 
         const TextFormatFlags flags = TextFormatFlags.NoPadding | TextFormatFlags.SingleLine
                                       | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix;
@@ -1165,6 +1214,7 @@ internal sealed class MainForm : Form
             }
             return;
         }
+        SystemEvents.UserPreferenceChanged -= OnWindowsPreferenceChanged;
         _tray.Visible = false;
         _tray.Dispose();
     }

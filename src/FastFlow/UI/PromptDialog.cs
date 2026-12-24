@@ -1,13 +1,12 @@
 namespace FastFlow.UI;
 
 /// <summary>Minimal single-line text input dialog.</summary>
-internal sealed class PromptDialog : Form
+internal sealed class PromptDialog : GlassForm
 {
     private readonly TextBox _input;
 
     private PromptDialog(string title, string label, string initial)
     {
-        Theme.Apply(this);
         Text = title;
         FormBorderStyle = FormBorderStyle.FixedDialog;
         StartPosition = FormStartPosition.CenterParent;

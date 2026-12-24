@@ -4,7 +4,7 @@ using static FastFlow.Native.NativeMethods;
 namespace FastFlow.UI;
 
 /// <summary>Records a keyboard shortcut: the user presses the combination (e.g. Ctrl+Alt+Shift+1) in the box.</summary>
-internal sealed class HotkeyDialog : Form
+internal sealed class HotkeyDialog : GlassForm
 {
     private readonly TextBox _input;
     private readonly Label _hint;
@@ -13,7 +13,6 @@ internal sealed class HotkeyDialog : Form
 
     private HotkeyDialog(string title, string prompt, Hotkey? current)
     {
-        Theme.Apply(this);
         Text = title;
         FormBorderStyle = FormBorderStyle.FixedDialog;
         StartPosition = FormStartPosition.CenterParent;

@@ -3,13 +3,12 @@ using FastFlow.Models;
 namespace FastFlow.UI;
 
 /// <summary>Picks the virtual desktop a workflow switches to once all of its apps are open.</summary>
-internal sealed class FinishDesktopDialog : Form
+internal sealed class FinishDesktopDialog : GlassForm
 {
     private readonly ComboBox _choice;
 
     private FinishDesktopDialog(string workflowName, int current, int desktopCount)
     {
-        Theme.Apply(this);
         Text = "Desktop after run";
         FormBorderStyle = FormBorderStyle.FixedDialog;
         StartPosition = FormStartPosition.CenterParent;

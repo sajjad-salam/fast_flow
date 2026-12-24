@@ -5,37 +5,44 @@ namespace FastFlow.UI;
 /// workflow (or an action), press Enter. The workflow you came from is listed first, so the shortcut followed
 /// by Enter switches back to it. Closes on Esc, on a second press of the shortcut, or when it loses focus.
 /// </summary>
-internal sealed class QuickSwitcher : Form
+internal sealed class QuickSwitcher : GlassForm
 {
     /// <summary>One row: <paramref name="Badge"/> is shown as a key cap on the right (e.g. the workflow's shortcut).</summary>
-    public sealed record Item(string Title, string Detail, string Badge, Action Run);
+    public sealed record Item(string Title, string Detail, string Badge, Action Run)
+    {
+        public override string ToString() => Title;
+    }
 
     private const int PanelWidth = 560;
     private const int RowHeight = 56;
     private const int MaxRows = 8;
-    private const int Gutter = 14;
+    private const int Gutter = 18;
+
+    /// <summary>Room around the glass for its shadow.</summary>
+    private const int Margins = 26;
 
     private static QuickSwitcher? _open;
 
     private readonly IReadOnlyList<Item> _items;
     private readonly TextBox _search = new() { Font = Theme.Heading, PlaceholderText = "Type a workflow name..." };
     private readonly FieldBox _field;
-    private readonly ListBox _list = new()
-    {
-        DrawMode = DrawMode.OwnerDrawFixed, BorderStyle = BorderStyle.None, IntegralHeight = false,
-        BackColor = Theme.Background, TabStop = false,
-    };
+    private readonly GlassList _list = new() { TabStop = false, HoverSelects = true };
     private readonly Label _empty = new()
     {
-        Text = "Nothing matches – press Esc to close.", ForeColor = Theme.Muted, TextAlign = ContentAlignment.MiddleLeft,
+        Text = "Nothing matches – press Esc to close.", BackColor = Color.Transparent, ForeColor = Theme.Muted, TextAlign = ContentAlignment.MiddleLeft,
         Padding = new Padding(16, 0, 0, 0), Visible = false,
     };
     private readonly Label _footer = new()
     {
-        Text = "↑ ↓  choose   ·   Enter  run   ·   Esc  close", ForeColor = Theme.Muted, Font = Theme.Small,
+        Text = "↑ ↓  choose   ·   Enter  run   ·   Esc  close", BackColor = Color.Transparent, ForeColor = Theme.Muted, Font = Theme.Small,
         TextAlign = ContentAlignment.MiddleLeft, Padding = new Padding(4, 0, 0, 0),
     };
     private readonly Rectangle _workArea;
+    private readonly Func<float, bool> _step;
+    private Spring _height = new(0.34f, 0.2f, 0.3f);
+    private Spring _fade = new(0.22f, 0);
+    private Surface? _screen;
+    private SoftImage? _screenBlur;
     private bool _done;
 
     /// <summary>Opens the switcher, or closes it if it is already open (pressing the shortcut again).</summary>
@@ -55,7 +62,7 @@ internal sealed class QuickSwitcher : Form
     private QuickSwitcher(IReadOnlyList<Item> items)
     {
         _items = items;
-        Theme.Apply(this);
+        _step = Step;
         Text = "FastFlow";
         FormBorderStyle = FormBorderStyle.None;
         ShowInTaskbar = false;
@@ -66,36 +73,88 @@ internal sealed class QuickSwitcher : Form
         // Open on the monitor with the mouse, so the window is created at that monitor's DPI.
         _workArea = Screen.FromPoint(Cursor.Position).WorkingArea;
         Location = new Point(_workArea.Left + _workArea.Width / 4, _workArea.Top + _workArea.Height / 5);
-        Size = new Size(PanelWidth, 200);
+        Size = new Size(PanelWidth + 2 * Margins, 200);
+        Opacity = 0;
 
         _field = new FieldBox(_search, PanelWidth - 2 * Gutter);
         _search.TextChanged += (_, _) => Filter();
-        _list.DrawItem += DrawItem;
-        _list.MouseMove += (_, e) =>
-        {
-            var index = _list.IndexFromPoint(e.Location);
-            if (index >= 0 && index != _list.SelectedIndex)
-                _list.SelectedIndex = index;
-        };
-        _list.MouseClick += (_, _) => RunSelected();
-        _list.SelectedIndexChanged += (_, _) => _list.Invalidate();
+        _list.DrawItem = DrawItem;
+        _list.ItemClick += _ => RunSelected();
         Controls.AddRange(new Control[] { _field, _list, _empty, _footer });
 
-        Load += (_, _) => Filter();
-        DpiChanged += (_, _) => BeginInvoke(LayoutPanel);
+        Load += (_, _) =>
+        {
+            _list.ItemHeight = LogicalToDeviceUnits(RowHeight);
+            CaptureScreen();
+            Filter();
+            _height.Snap(_height.Target);
+            _fade.Target = 1;
+            LayoutPanel();
+            Animator.Start(_step);
+        };
+        MouseDown += (_, _) => Close(); // only the margin around the panel is not covered by something else
         Deactivate += (_, _) => { if (!_done) Close(); };
         FormClosed += (_, _) => { if (_open == this) _open = null; };
     }
 
-    protected override CreateParams CreateParams
+    /// <summary>
+    /// Takes a picture of the screen where the panel will be. That is what the glass blurs and bends, and what is
+    /// shown around its rounded corners; it is only kept while the switcher is open.
+    /// </summary>
+    private void CaptureScreen()
     {
-        get
+        var size = new Size(LogicalToDeviceUnits(PanelWidth + 2 * Margins), PanelHeight(MaxRows) + LogicalToDeviceUnits(2 * Margins));
+        Location = new Point(_workArea.Left + (_workArea.Width - size.Width) / 2,
+            _workArea.Top + _workArea.Height / 5 - LogicalToDeviceUnits(Margins));
+        _screen = new Surface(size.Width, size.Height);
+        try
         {
-            const int CS_DROPSHADOW = 0x20000;
-            var cp = base.CreateParams;
-            cp.ClassStyle |= CS_DROPSHADOW;
-            return cp;
+            using var g = Graphics.FromImage(_screen.Bitmap);
+            g.CopyFromScreen(Location, Point.Empty, size);
         }
+        catch (System.ComponentModel.Win32Exception)
+        {
+            SoftImage.Backdrop(Theme.Current, size.Width, size.Height).DrawTo(_screen);
+        }
+        for (var i = 0; i < _screen.Pixels.Length; i++)
+            _screen.Pixels[i] |= unchecked((int)0xFF000000); // screen copies have no alpha
+        _screenBlur = SoftImage.From(_screen, 8).Blur(LogicalToDeviceUnits(26));
+    }
+
+    protected override SoftImage RenderSurface(Surface surface)
+    {
+        if (_screen == null || _screenBlur == null)
+            return base.RenderSurface(surface);
+        var scale = DeviceDpi / 96f;
+        var margin = Margins * scale;
+        var palette = Theme.Current;
+        // Anything can be behind the panel, so its glass is milkier than a card's to keep the text readable.
+        Glass.Render(surface, _screen, Point.Empty, _screenBlur, Point.Empty,
+            new RectangleF(margin, margin, surface.Width - 2 * margin, surface.Height - 2 * margin), 30 * scale,
+            Card.PaneStyle(palette, scale) with
+            {
+                Tint = Theme.Mix(palette.Top, palette.Field, 0.5f), TintAlpha = palette.Dark ? 0.84f : 0.87f,
+                Bezel = 20 * scale, Refraction = 46 * scale, Shadow = palette.Dark ? 0.5f : 0.28f, ShadowSize = margin,
+            });
+        return _screenBlur;
+    }
+
+    private bool Step(float dt)
+    {
+        if (IsDisposed)
+            return false;
+        var growing = _height.Step(dt);
+        var fading = _fade.Step(dt);
+        Opacity = Math.Clamp(_fade.Value, 0, 1);
+        LayoutPanel();
+        return growing || fading;
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing)
+            _screen?.Dispose();
+        base.Dispose(disposing);
     }
 
     protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
@@ -118,13 +177,6 @@ internal sealed class QuickSwitcher : Form
                 return true;
         }
         return base.ProcessCmdKey(ref msg, keyData);
-    }
-
-    protected override void OnPaint(PaintEventArgs e)
-    {
-        base.OnPaint(e);
-        using var pen = new Pen(Color.FromArgb(222, 222, 222));
-        e.Graphics.DrawRectangle(pen, 0, 0, ClientSize.Width - 1, ClientSize.Height - 1);
     }
 
     private void MoveSelection(int step)
@@ -154,14 +206,14 @@ internal sealed class QuickSwitcher : Form
                 .Select(m => m.Item)
                 .ToList();
 
-        _list.BeginUpdate();
-        _list.Items.Clear();
-        _list.Items.AddRange(matches.Cast<object>().ToArray());
-        if (_list.Items.Count > 0)
-            _list.SelectedIndex = 0;
-        _list.EndUpdate();
-        LayoutPanel();
+        _list.Items = matches.ToList();
+        _list.SelectedIndex = _list.Items.Count > 0 ? 0 : -1;
+        _height.Target = PanelHeight(_list.Items.Count);
+        Animator.Start(_step);
     }
+
+    private int PanelHeight(int items) =>
+        LogicalToDeviceUnits(Gutter + 10 + 6 + 26 + 10) + _field.Height + Math.Clamp(items, 1, MaxRows) * _list.ItemHeight;
 
     /// <summary>How well <paramref name="query"/> matches a title: prefix, word start, anywhere, or letters in order.</summary>
     private static int Score(string title, string query)
@@ -187,41 +239,32 @@ internal sealed class QuickSwitcher : Form
         return 1;
     }
 
-    /// <summary>Lays the panel out in device pixels and keeps it centred, growing downwards as rows are added.</summary>
+    /// <summary>Lays the panel out in device pixels at its current height, which springs as rows come and go.</summary>
     private void LayoutPanel()
     {
         int Px(int value) => LogicalToDeviceUnits(value);
-        var width = Px(PanelWidth);
-        var gutter = Px(Gutter);
-        _list.ItemHeight = Math.Min(255, Px(RowHeight));
+        var margin = Px(Margins);
+        var gutter = margin + Px(Gutter);
+        var width = Px(PanelWidth + 2 * Margins);
+        var height = (int)MathF.Round(_height.Value);
 
+        ClientSize = new Size(width, height + 2 * margin);
         _field.SetBounds(gutter, gutter, width - 2 * gutter, _field.Height);
-        var rows = Math.Clamp(_list.Items.Count, 1, MaxRows);
-        var listBounds = new Rectangle(gutter - Px(4), _field.Bottom + Px(10), width - 2 * gutter + Px(8), rows * _list.ItemHeight);
+        _footer.SetBounds(gutter, margin + height - Px(36), width - 2 * gutter, Px(26));
+        var listTop = _field.Bottom + Px(10);
+        var listBounds = new Rectangle(gutter - Px(6), listTop, width - 2 * gutter + Px(12), Math.Max(1, _footer.Top - Px(6) - listTop));
         _list.Bounds = listBounds;
-        _empty.Bounds = listBounds;
+        _empty.Bounds = listBounds with { Height = Math.Min(listBounds.Height, _list.ItemHeight) };
         _list.Visible = _list.Items.Count > 0;
         _empty.Visible = !_list.Visible;
-        _footer.SetBounds(gutter, listBounds.Bottom + Px(6), width - 2 * gutter, Px(26));
-        ClientSize = new Size(width, _footer.Bottom + Px(10));
-
-        Location = new Point(_workArea.Left + (_workArea.Width - Width) / 2, _workArea.Top + _workArea.Height / 5);
-        Invalidate();
     }
 
-    private void DrawItem(object? sender, DrawItemEventArgs e)
+    private void DrawItem(Graphics g, Rectangle bounds, object entry)
     {
-        var g = e.Graphics;
-        using (var back = new SolidBrush(_list.BackColor))
-            g.FillRectangle(back, e.Bounds);
-        if (e.Index < 0 || e.Index >= _list.Items.Count || _list.Items[e.Index] is not Item item)
-            return;
-
+        var item = (Item)entry;
         int Px(int value) => LogicalToDeviceUnits(value);
         g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
-        var row = Rectangle.Inflate(e.Bounds, -Px(2), -Px(2));
-        if (e.Index == _list.SelectedIndex)
-            Theme.FillRounded(g, Theme.Card, row, Px(14));
+        var row = Rectangle.Inflate(bounds, -Px(4), -Px(2));
 
         const TextFormatFlags flags = TextFormatFlags.NoPadding | TextFormatFlags.SingleLine
                                       | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix;

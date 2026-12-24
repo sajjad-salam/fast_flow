@@ -7,7 +7,7 @@ namespace FastFlow.UI;
 /// Sets up a desktop flow: a name, the open windows to record (usually one or two), and the virtual desktop they
 /// open on when the flow runs.
 /// </summary>
-internal sealed class DesktopFlowDialog : Form
+internal sealed class DesktopFlowDialog : GlassForm
 {
     public sealed record Result(string Name, List<IntPtr> Windows, int Desktop);
 
@@ -25,7 +25,6 @@ internal sealed class DesktopFlowDialog : Form
 
     private DesktopFlowDialog(string name, int desktop, int desktopCount, Workflow? existing)
     {
-        Theme.Apply(this);
         Text = existing == null ? "New desktop flow" : "Re-capture desktop flow";
         FormBorderStyle = FormBorderStyle.FixedDialog;
         StartPosition = FormStartPosition.CenterParent;
@@ -57,7 +56,7 @@ internal sealed class DesktopFlowDialog : Form
         AddRow(Heading("Windows to open (pick one or two):", 12));
         _windows = new CheckedListBox
         {
-            CheckOnClick = true, BorderStyle = BorderStyle.None, BackColor = Theme.Card, IntegralHeight = false,
+            CheckOnClick = true, BorderStyle = BorderStyle.None, IntegralHeight = false,
             Dock = DockStyle.Fill,
         };
         var openWindows = WindowEnumerator.GetAppWindows()
@@ -77,7 +76,7 @@ internal sealed class DesktopFlowDialog : Form
         }
         foreach (var window in openWindows)
             _windows.Items.Add(new WindowItem(window), preselect.Contains(window.Handle));
-        var listCard = new Card { Radius = 12, Padding = new Padding(10, 8, 10, 8), Size = new Size(460, 220), Margin = Padding.Empty };
+        var listCard = new Card { Solid = true, Radius = 14, Padding = new Padding(10, 8, 10, 8), Size = new Size(460, 220), Margin = Padding.Empty };
         listCard.Controls.Add(_windows);
         AddRow(listCard);
         if (openWindows.Count == 0)
@@ -146,13 +145,12 @@ internal sealed class DesktopFlowDialog : Form
 }
 
 /// <summary>Picks the desktop a desktop flow opens its apps on.</summary>
-internal sealed class TargetDesktopDialog : Form
+internal sealed class TargetDesktopDialog : GlassForm
 {
     private readonly NumericUpDown _desktop;
 
     private TargetDesktopDialog(string workflowName, int current, int desktopCount)
     {
-        Theme.Apply(this);
         Text = "Flow desktop";
         FormBorderStyle = FormBorderStyle.FixedDialog;
         StartPosition = FormStartPosition.CenterParent;

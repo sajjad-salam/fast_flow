@@ -67,6 +67,12 @@ Press **`Ctrl+Alt+Space`** anywhere to open the quick switcher: type a few lette
 
 Click **Quick switcher** at the top of the manager to choose a different shortcut, or remove it. It is also in the tray menu.
 
+### Themes
+
+Click **Theme** at the top of the manager to pick one of 12 colour themes: Pearl, Sky, Lavender, Blossom, Mint and Sunset are light; Midnight, Aurora, Ocean, Nebula, Ember and Graphite are dark. The choice applies right away and also colours the quick switcher, notifications and tray menu. *Match Windows* (the default) uses Pearl or Midnight, following the Windows light / dark mode.
+
+Cards and buttons are drawn as liquid glass, and controls move on springs. If you turn off *Animation effects* in the Windows accessibility settings, FastFlow stops animating too.
+
 ### Desktop flows
 
 A desktop flow is a lighter kind of workflow for getting into a task quickly: one or two apps that open on a desktop of their own. Click **New desktop flow** at the top (or pick it in the quick switcher), give it a name, tick the open windows to record, and choose the desktop number. When it runs, FastFlow:
@@ -150,5 +156,7 @@ src/FastFlow/
   Core/AppCloser.cs              closes all open apps on all desktops before a workflow runs
   Core/WorkflowStore.cs          JSON persistence
   VirtualDesktops/               documented + version-specific undocumented virtual desktop COM interop
+  UI/Palette.cs, Theme.cs        colour themes
+  UI/Glass.cs, Motion.cs         liquid glass renderer and spring animations
   UI/                            WinForms main window, tray icon, global shortcuts, shortcut recorder
 ```

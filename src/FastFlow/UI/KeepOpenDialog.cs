@@ -3,14 +3,13 @@ using FastFlow.Core;
 namespace FastFlow.UI;
 
 /// <summary>Edits the list of apps that "Close all open apps" leaves running, one executable name per line.</summary>
-internal sealed class KeepOpenDialog : Form
+internal sealed class KeepOpenDialog : GlassForm
 {
     private readonly TextBox _input;
     private readonly ComboBox _running;
 
     private KeepOpenDialog(IEnumerable<string> current)
     {
-        Theme.Apply(this);
         Text = "Apps to keep open";
         FormBorderStyle = FormBorderStyle.FixedDialog;
         StartPosition = FormStartPosition.CenterParent;
