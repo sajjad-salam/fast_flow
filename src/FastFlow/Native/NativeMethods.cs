@@ -290,6 +290,43 @@ internal static class NativeMethods
             new() { cbSize = Marshal.SizeOf<MONITORINFO>() };
     }
 
+    /// <returns>0 when a controller is connected in that slot (0-3).</returns>
+    [DllImport("xinput1_4.dll")]
+    public static extern uint XInputGetState(uint dwUserIndex, out XINPUT_STATE pState);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    public static extern uint GetRawInputDeviceList([Out] RAWINPUTDEVICELIST[]? pRawInputDeviceList, ref uint puiNumDevices, uint cbSize);
+
+    [DllImport("user32.dll", EntryPoint = "GetRawInputDeviceInfoW", SetLastError = true)]
+    public static extern uint GetRawInputDeviceInfo(IntPtr hDevice, uint uiCommand, [In, Out] byte[] pData, ref uint pcbSize);
+
+    [DllImport("user32.dll", EntryPoint = "GetRawInputDeviceInfoW", CharSet = CharSet.Unicode, SetLastError = true)]
+    public static extern uint GetRawInputDeviceInfo(IntPtr hDevice, uint uiCommand, [In, Out] char[] pData, ref uint pcbSize);
+
+    public const uint RIM_TYPEHID = 2;
+    public const uint RIDI_DEVICENAME = 0x20000007;
+    public const uint RIDI_DEVICEINFO = 0x2000000B;
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct RAWINPUTDEVICELIST
+    {
+        public IntPtr hDevice;
+        public uint dwType;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct XINPUT_STATE
+    {
+        public uint dwPacketNumber;
+        public ushort wButtons;
+        public byte bLeftTrigger;
+        public byte bRightTrigger;
+        public short sThumbLX;
+        public short sThumbLY;
+        public short sThumbRX;
+        public short sThumbRY;
+    }
+
     public const uint SND_ASYNC = 0x0001;
     public const uint SND_NODEFAULT = 0x0002;
     public const uint SND_ALIAS = 0x00010000;

@@ -387,6 +387,89 @@ internal sealed class WorkflowRunner
     }
 
     /// <summary>
+    /// Opens one app on the current desktop, maximized or minimized as its <see cref="WindowEntry.State"/> says. A window
+    /// it already has open is used instead of starting it again. Nothing else is touched.
+    /// </summary>
+    /// <param name="cameToFront">Called when maximizing the window put it in front of everything else.</param>
+    /// <returns>Whether the app's window was found.</returns>
+    public async Task<bool> OpenAppAsync(WindowEntry entry, Action cameToFront, CancellationToken token = default)
+    {
+        entry.ExecutablePath = FindUpdatedVersion(entry.ExecutablePath);
+        var openWindows = WindowEnumerator.GetAppWindows();
+        var hostedScripts = entry.TerminalScripts.Count > 0 || TerminalCommands.IsWindowsTerminal(entry.ProcessName)
+            ? TerminalCommands.FindHostedScripts()
+            : new Dictionary<IntPtr, List<HostedScript>>();
+        var explorerTabs = entry.WindowClass == "CabinetWClass"
+            ? ExplorerFolders.GetOpenTabs()
+            : new Dictionary<IntPtr, List<string>>();
+
+        var claimed = new HashSet<IntPtr>();
+        var hwnd = FindWindowForFlow(entry, openWindows, claimed, hostedScripts, explorerTabs, target: null);
+        var launched = hwnd == null;
+        if (launched)
+        {
+            if (!Launch(entry))
+                return false;
+            hwnd = await WaitForNewWindowAsync(entry, openWindows.Select(w => w.Handle).ToHashSet(), claimed,
+                new WindowSnapshot(), token, fallbackToExisting: true);
+            if (hwnd == null)
+            {
+                _log($"  {entry.ProcessName}: no window appeared within {WindowTimeout.TotalSeconds:0}s.");
+                return false;
+            }
+            // Give the app a moment to finish restoring its own saved layout before we override it.
+            await Task.Delay(500, token);
+        }
+
+        var window = hwnd!.Value;
+        var minimize = entry.State == WindowState.Minimized;
+        // Bring a window that is on another desktop here; maximizing it there could make Windows switch desktops.
+        if (!minimize && _desktops.GetCurrentDesktopIndex() is >= 0 and var desktop)
+            _desktops.MoveWindowToDesktop(window, desktop, out _);
+
+        async Task SetStateAsync()
+        {
+            if (minimize ? IsIconic(window) : IsZoomed(window))
+                return;
+            ShowWindowAsync(window, minimize ? SW_SHOWMINNOACTIVE : SW_SHOWMAXIMIZED);
+            await Task.Delay(300, token);
+            if (!minimize && GetForegroundWindow() == window)
+                cameToFront();
+        }
+
+        await SetStateAsync();
+        _log($"  {entry.ProcessName}: {(launched ? "opened" : "already open")}, {(minimize ? "minimized" : "maximized")}.");
+
+        // A freshly started app may still restore its own window state once it has loaded.
+        if (launched)
+        {
+            foreach (var delay in CorrectionDelays)
+            {
+                await Task.Delay(delay, token);
+                if (IsWindow(window))
+                    await SetStateAsync();
+            }
+        }
+        return true;
+    }
+
+    /// <summary>
+    /// Apps such as Discord live in a folder per version (app-1.0.9000) that is replaced when they update: when the
+    /// saved one is gone, this is the same app in the newest version folder.
+    /// </summary>
+    private static string FindUpdatedVersion(string path)
+    {
+        var folder = Path.GetDirectoryName(path);
+        if (File.Exists(path) || folder == null || Path.GetDirectoryName(folder) is not { } parent
+            || !Path.GetFileName(folder).StartsWith("app-", StringComparison.OrdinalIgnoreCase) || !Directory.Exists(parent))
+            return path;
+        return Directory.GetDirectories(parent, "app-*")
+            .Select(d => Path.Combine(d, Path.GetFileName(path)))
+            .Where(File.Exists)
+            .MaxBy(File.GetLastWriteTimeUtc) ?? path;
+    }
+
+    /// <summary>
     /// Moves a window to desktop <paramref name="index"/>, un-minimizes it and puts it at the entry's size and position.
     /// It is moved first: changing the state of a window on another desktop can make Windows switch there.
     /// </summary>

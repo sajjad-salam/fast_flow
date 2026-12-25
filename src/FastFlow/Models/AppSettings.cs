@@ -27,6 +27,15 @@ public sealed class AppSettings
     /// <summary>Use a matching window that is already open instead of launching a new instance.</summary>
     public bool ReuseOpenWindows { get; set; } = true;
 
+    /// <summary>Open Steam in Big Picture Mode (and <see cref="ControllerApp"/>) when a game controller is connected.</summary>
+    public bool OpenOnController { get; set; }
+
+    /// <summary>
+    /// App that opens along with Steam when a controller is connected (null = only Steam). Its
+    /// <see cref="WindowEntry.State"/> says whether it opens maximized or minimized; the bounds aren't used.
+    /// </summary>
+    public WindowEntry? ControllerApp { get; set; }
+
     /// <summary>Name of the colour theme, or "Automatic" to follow the Windows light / dark mode.</summary>
     public string Theme { get; set; } = "Automatic";
 }

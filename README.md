@@ -85,6 +85,14 @@ Running the flow again doesn't open the apps a second time: a window it opened b
 
 Desktop flows show up in the list, the tray menu and the quick switcher like other workflows, and take a shortcut the same way. **Flow desktop...** changes the desktop number; **Re-capture (update)** lets you pick the windows again.
 
+### Open Steam when a controller connects
+
+Turn on **Open Steam when a controller connects** in the options (or the tray menu) and FastFlow opens Steam in Big Picture Mode as soon as you connect a game controller, by USB, Bluetooth or a wireless dongle.
+
+Click **Also open an app...** to pick one more app to open with it, from the apps that are open now or by browsing for its `.exe`, and choose whether it opens **maximized** or **minimized**. An app that is already open isn't started again. Big Picture stays in front of a maximized app. No other apps are closed or minimized.
+
+It works while FastFlow is open or in the tray, so also turn on *Start with Windows* to have it always ready. A controller that is already connected when FastFlow starts (or when you turn the option on) doesn't open anything until you reconnect it, and it has to be off for about 10 seconds to count as disconnected, so a short wireless dropout during a game is ignored.
+
 ### Desktop after run
 
 Select a workflow and click **Desktop after run...** to choose which virtual desktop you end up on once all of its apps are open:
@@ -154,6 +162,8 @@ src/FastFlow/
   Core/BrowserTabs.cs            reads browser tab URLs (UI Automation) and reopens them
   Core/WorkflowRunner.cs         launches apps, finds their windows, restores placement and desktop
   Core/AppCloser.cs              closes all open apps on all desktops before a workflow runs
+  Core/ControllerMonitor.cs      notices when a game controller is connected
+  Core/SteamBigPicture.cs        opens Steam in Big Picture Mode
   Core/WorkflowStore.cs          JSON persistence
   VirtualDesktops/               documented + version-specific undocumented virtual desktop COM interop
   UI/Palette.cs, Theme.cs        colour themes

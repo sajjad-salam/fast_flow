@@ -98,6 +98,24 @@ internal sealed class WorkflowCapturer
         return workflow;
     }
 
+    /// <summary>How to start the app of an open window again and recognise it, without its tabs, position or desktop.</summary>
+    public static WindowEntry DescribeApp(WindowInfo window)
+    {
+        var (launchExecutablePath, arguments, scripts) =
+            GetLaunchCommand(window, ExplorerFolders.GetOpenFolders(), TerminalCommands.FindHostedScripts());
+        return new WindowEntry
+        {
+            ProcessName = window.ProcessName,
+            Title = window.Title,
+            ExecutablePath = window.ExecutablePath,
+            LaunchExecutablePath = launchExecutablePath,
+            TerminalScripts = scripts,
+            AppUserModelId = window.AppUserModelId,
+            WindowClass = window.ClassName,
+            Arguments = BrowserTabs.IsBrowser(window.ProcessName) ? BrowserTabs.KeepSwitches(arguments) : arguments,
+        };
+    }
+
     /// <summary>
     /// Screen bounds to save. A normal window is saved where it actually is: for snapped windows
     /// (Win+Arrow, Snap Layouts) the placement's normal position is the pre-snap size, not the layout

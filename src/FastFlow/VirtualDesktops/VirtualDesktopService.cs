@@ -87,6 +87,13 @@ internal sealed class VirtualDesktopService
         return ids;
     }
 
+    /// <summary>Index of the desktop that is showing, or -1 when Windows doesn't say.</summary>
+    public int GetCurrentDesktopIndex()
+    {
+        using var key = Registry.CurrentUser.OpenSubKey(VirtualDesktopsKey);
+        return key?.GetValue("CurrentVirtualDesktop") is byte[] { Length: 16 } id ? GetDesktopIds().IndexOf(new Guid(id)) : -1;
+    }
+
     public static string GetDesktopName(Guid id, int index)
     {
         using var key = Registry.CurrentUser.OpenSubKey($@"{VirtualDesktopsKey}\Desktops\{id:B}");

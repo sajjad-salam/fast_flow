@@ -56,6 +56,10 @@ internal sealed class MainForm : GlassForm
     private readonly PillButton _themeButton = new();
     private readonly ToggleSwitch _reuse = new() { Text = "Reuse windows that are already open" };
     private readonly ToggleSwitch _startup = new() { Text = "Start with Windows" };
+    private readonly ToggleSwitch _controller = new() { Text = "Open Steam when a controller connects" };
+    private readonly PillButton _controllerApp = new() { Margin = new Padding(26, 0, 0, 0), Font = Theme.SmallMedium };
+    private readonly ControllerMonitor _controllers = new();
+    private bool _openingForController;
     private readonly ToolTip _tips = new();
 
     private readonly TwoToneLabel _listTitle = new() { Font = Theme.Heading, Strong = "Workflows" };
@@ -264,6 +268,23 @@ internal sealed class MainForm : GlassForm
             Log(apps.Count == 0 ? "No apps are kept open." : $"Apps kept open when a workflow runs: {string.Join(", ", apps)}");
         };
 
+        _controller.Checked = _settings.OpenOnController;
+        ShowControllerApp();
+        _controller.CheckedChanged += (_, _) =>
+        {
+            _settings.OpenOnController = _controller.Checked;
+            SaveSettings();
+            ShowControllerApp();
+            WatchControllers();
+            Log(_controller.Checked
+                ? "Connecting a controller now opens Steam Big Picture (while FastFlow is open or in the tray)."
+                : "Connecting a controller no longer opens anything.");
+        };
+        _controllerApp.Click += (_, _) => SetControllerApp();
+        _tips.SetToolTip(_controller, "Opens Steam in Big Picture Mode, and an app of your choice, as soon as you connect a game controller.");
+        _tips.SetToolTip(_controllerApp, "Choose the app that opens along with Steam, and whether it opens maximized or minimized.");
+        _controllers.Connected += async () => await OpenForControllerAsync();
+
         var options = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, WrapContents = false };
         options.Controls.Add(new Label { Text = "Options", AutoSize = true, Font = Theme.Heading, Margin = new Padding(4, 0, 0, 6) });
         options.Controls.Add(_closeOthers);
@@ -271,6 +292,8 @@ internal sealed class MainForm : GlassForm
         options.Controls.Add(_modeShortcut);
         options.Controls.Add(keepOpen);
         options.Controls.Add(_reuse);
+        options.Controls.Add(_controller);
+        options.Controls.Add(_controllerApp);
         options.Controls.Add(_startup);
         _desktopStatus.Text = _desktops.Status;
         options.Controls.Add(_desktopStatus);
@@ -323,7 +346,7 @@ internal sealed class MainForm : GlassForm
         var body = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1, Margin = Padding.Empty };
         body.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 384));
         body.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        body.Controls.Add(Column(listCard, optionsCard, new RowStyle(SizeType.Absolute, 338)), 0, 0);
+        body.Controls.Add(Column(listCard, optionsCard, new RowStyle(SizeType.Absolute, 408)), 0, 0);
         body.Controls.Add(Column(detailCard, logCard, new RowStyle(SizeType.Percent, 30)), 1, 0);
 
         var root = new TableLayoutPanel
@@ -350,6 +373,7 @@ internal sealed class MainForm : GlassForm
         SystemEvents.UserPreferenceChanged += OnWindowsPreferenceChanged;
 
         SetUpTray();
+        WatchControllers();
         ApplyTheme();
         ShowListState();
         ShowSelected();
@@ -786,6 +810,66 @@ internal sealed class MainForm : GlassForm
         }
     }
 
+    /// <summary>Watches for controllers while the option is on. A one-off --run leaves that to the FastFlow in the tray.</summary>
+    private void WatchControllers() => _controllers.Enabled = _settings.OpenOnController && _autoRunName == null;
+
+    private void ShowControllerApp()
+    {
+        _controllerApp.Enabled = _settings.OpenOnController;
+        _controllerApp.Text = _settings.ControllerApp is { } app
+            ? $"Also open: {app.ProcessName} ({(app.State == Models.WindowState.Minimized ? "minimized" : "maximized")})..."
+            : "Also open an app...";
+    }
+
+    private void SetControllerApp()
+    {
+        if (ControllerDialog.Show(this, _settings.ControllerApp) is not { } choice)
+            return;
+        _settings.ControllerApp = choice.App;
+        SaveSettings();
+        ShowControllerApp();
+        Log(choice.App is { } app
+            ? $"Connecting a controller opens Steam Big Picture and {app.ProcessName} ({app.State.ToString().ToLowerInvariant()})."
+            : "Connecting a controller opens only Steam Big Picture.");
+    }
+
+    /// <summary>A controller was connected: opens Steam Big Picture and the chosen app.</summary>
+    private async Task OpenForControllerAsync()
+    {
+        if (_openingForController)
+            return;
+        _openingForController = true;
+        try
+        {
+            // A workflow that is still starting would close or minimize what is opened here.
+            while (_running)
+                await Task.Delay(250);
+
+            var app = _settings.ControllerApp;
+            Log($"Controller connected: opening Steam Big Picture{(app != null ? $" and {app.ProcessName}" : "")}...");
+            _ = ToastWindow.ShowAsync("Controller connected", app != null ? $"Opening Steam and {app.ProcessName}" : "Opening Steam Big Picture");
+            var steam = SteamBigPicture.Open(Log);
+            if (app != null)
+            {
+                // Big Picture is what the controller is for, so it goes back in front if the maximized app covers it.
+                await new WorkflowRunner(_desktops, Log).OpenAppAsync(app, () =>
+                {
+                    if (steam)
+                        SteamBigPicture.Open(Log);
+                });
+            }
+        }
+        catch (Exception ex)
+        {
+            Log($"Could not open everything for the controller: {ex.Message}");
+            FileLog.Error("Opening for a controller failed", ex);
+        }
+        finally
+        {
+            _openingForController = false;
+        }
+    }
+
     private async Task AutoRunAsync()
     {
         if (_autoRunName == null)
@@ -1178,6 +1262,10 @@ internal sealed class MainForm : GlassForm
                 Checked = _closeOthers.Checked && _minimize.Checked,
                 ShortcutKeyDisplayString = GetModeHotkey()?.ToString(),
             });
+            menu.Items.Add(new ToolStripMenuItem("Open Steam when a controller connects", null, (_, _) => _controller.Checked = !_controller.Checked)
+            {
+                Checked = _controller.Checked,
+            });
             menu.Items.Add(new ToolStripMenuItem("Start with Windows", null, (_, _) => _startup.Checked = !_startup.Checked)
             {
                 Checked = IsStartupEnabled(),
@@ -1215,6 +1303,7 @@ internal sealed class MainForm : GlassForm
             return;
         }
         SystemEvents.UserPreferenceChanged -= OnWindowsPreferenceChanged;
+        _controllers.Dispose();
         _tray.Visible = false;
         _tray.Dispose();
     }
