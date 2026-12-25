@@ -3,7 +3,7 @@ using static FastFlow.Native.NativeMethods;
 namespace FastFlow.Core;
 
 /// <summary>
-/// Notices when a game controller is connected. Xbox-compatible controllers are looked up through XInput, everything
+/// Notices when a game controller is connected or disconnected. Xbox-compatible controllers are looked up through XInput, everything
 /// else (PlayStation, generic gamepads) among the HID devices. Polls on the UI thread, which works the same for USB,
 /// Bluetooth and wireless dongles that stay plugged in while the controller is off.
 /// </summary>
@@ -17,6 +17,9 @@ internal sealed class ControllerMonitor : IDisposable
 
     /// <summary>A controller was connected while no other one was in use.</summary>
     public event Action? Connected;
+
+    /// <summary>The last controller in use has been gone for about 10 seconds.</summary>
+    public event Action? Disconnected;
 
     /// <summary>Starts or stops watching. A controller that is already connected when it starts doesn't count.</summary>
     public bool Enabled
@@ -35,8 +38,15 @@ internal sealed class ControllerMonitor : IDisposable
 
     private void Poll()
     {
-        if (_tracker.Update(GetConnected()))
-            Connected?.Invoke();
+        switch (_tracker.Update(GetConnected()))
+        {
+            case ControllerChange.Connected:
+                Connected?.Invoke();
+                break;
+            case ControllerChange.Disconnected:
+                Disconnected?.Invoke();
+                break;
+        }
     }
 
     /// <summary>Ids of the connected controllers; all XInput ones share <see cref="ControllerTracker.XInputId"/>.</summary>
@@ -110,14 +120,21 @@ internal sealed class ControllerMonitor : IDisposable
     public void Dispose() => _timer.Dispose();
 }
 
-/// <summary>Decides from successive lists of connected controllers when one has newly been connected.</summary>
+internal enum ControllerChange
+{
+    None,
+    Connected,
+    Disconnected,
+}
+
+/// <summary>Decides from successive lists of connected controllers when one has newly been connected or has gone.</summary>
 internal sealed class ControllerTracker
 {
     public const string XInputId = "XInput";
 
     /// <summary>
     /// A controller has to be missing for this many polls (about 10 seconds) to count as disconnected, so that a
-    /// wireless dropout in the middle of a game doesn't open everything again.
+    /// wireless dropout in the middle of a game doesn't close and reopen everything.
     /// </summary>
     private const int PollsUntilGone = 7;
 
@@ -140,11 +157,13 @@ internal sealed class ControllerTracker
     }
 
     /// <returns>
-    /// True when a controller was connected and none was in use before. (Steam and DS4Windows can add a virtual
+    /// Connected when a controller arrived and none was in use before, Disconnected when none is in use any more. (Steam and DS4Windows can add a virtual
     /// controller next to the real one; that must not count as a second connection.)
     /// </returns>
-    public bool Update(IReadOnlySet<string> present)
+    public ControllerChange Update(IReadOnlySet<string> present)
     {
+        bool InUse() => _known.Keys.Any(id => !_alwaysThere.Contains(id));
+        var wasInUse = InUse();
         foreach (var id in _known.Keys.Where(id => !present.Contains(id)).ToList())
         {
             if (++_known[id] < PollsUntilGone)
@@ -153,15 +172,20 @@ internal sealed class ControllerTracker
             _alwaysThere.Remove(id);
         }
 
-        var inUse = _known.Keys.Any(id => !_alwaysThere.Contains(id));
+        var inUse = InUse();
         var arrived = present.Any(id => !_known.ContainsKey(id));
         foreach (var id in present)
             _known[id] = 0;
 
         if (_started)
-            return arrived && !inUse;
+        {
+            return inUse ? ControllerChange.None
+                : arrived ? ControllerChange.Connected
+                : wasInUse ? ControllerChange.Disconnected
+                : ControllerChange.None;
+        }
         _started = true;
         _alwaysThere.UnionWith(present.Where(id => id != XInputId));
-        return false;
+        return ControllerChange.None;
     }
 }

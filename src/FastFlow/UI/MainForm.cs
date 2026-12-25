@@ -59,7 +59,11 @@ internal sealed class MainForm : GlassForm
     private readonly ToggleSwitch _controller = new() { Text = "Open Steam when a controller connects" };
     private readonly PillButton _controllerApp = new() { Margin = new Padding(26, 0, 0, 0), Font = Theme.SmallMedium };
     private readonly ControllerMonitor _controllers = new();
-    private bool _openingForController;
+    private bool _controllerConnected;
+    /// <summary>Steam and the app were opened for the controller that is connected, so they close with it.</summary>
+    private bool _openedForController;
+    private bool _followingController;
+    private OpenedApp? _controllerOpenedApp;
     private readonly ToolTip _tips = new();
 
     private readonly TwoToneLabel _listTitle = new() { Font = Theme.Heading, Strong = "Workflows" };
@@ -277,13 +281,14 @@ internal sealed class MainForm : GlassForm
             ShowControllerApp();
             WatchControllers();
             Log(_controller.Checked
-                ? "Connecting a controller now opens Steam Big Picture (while FastFlow is open or in the tray)."
+                ? "Connecting a controller now opens Steam Big Picture, and disconnecting it closes Steam (while FastFlow is open or in the tray)."
                 : "Connecting a controller no longer opens anything.");
         };
         _controllerApp.Click += (_, _) => SetControllerApp();
-        _tips.SetToolTip(_controller, "Opens Steam in Big Picture Mode, and an app of your choice, as soon as you connect a game controller.");
+        _tips.SetToolTip(_controller, "Opens Steam in Big Picture Mode, and an app of your choice, when you connect a game controller, and closes them when you disconnect it.");
         _tips.SetToolTip(_controllerApp, "Choose the app that opens along with Steam, and whether it opens maximized or minimized.");
-        _controllers.Connected += async () => await OpenForControllerAsync();
+        _controllers.Connected += () => OnControllerChanged(connected: true);
+        _controllers.Disconnected += () => OnControllerChanged(connected: false);
 
         var options = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, WrapContents = false };
         options.Controls.Add(new Label { Text = "Options", AutoSize = true, Font = Theme.Heading, Margin = new Padding(4, 0, 0, 6) });
@@ -811,7 +816,13 @@ internal sealed class MainForm : GlassForm
     }
 
     /// <summary>Watches for controllers while the option is on. A one-off --run leaves that to the FastFlow in the tray.</summary>
-    private void WatchControllers() => _controllers.Enabled = _settings.OpenOnController && _autoRunName == null;
+    private void WatchControllers()
+    {
+        _controllers.Enabled = _settings.OpenOnController && _autoRunName == null;
+        // Turned off: leave what is open alone from now on.
+        if (!_controllers.Enabled)
+            _controllerConnected = _openedForController = false;
+    }
 
     private void ShowControllerApp()
     {
@@ -833,41 +844,90 @@ internal sealed class MainForm : GlassForm
             : "Connecting a controller opens only Steam Big Picture.");
     }
 
-    /// <summary>A controller was connected: opens Steam Big Picture and the chosen app.</summary>
-    private async Task OpenForControllerAsync()
+    private void OnControllerChanged(bool connected)
     {
-        if (_openingForController)
+        _controllerConnected = connected;
+        _ = FollowControllerAsync();
+    }
+
+    /// <summary>
+    /// Opens Steam Big Picture and the chosen app when a controller is connected, and closes them when it is gone. One
+    /// step runs at a time; a change that comes in the middle of one is dealt with after it.
+    /// </summary>
+    private async Task FollowControllerAsync()
+    {
+        if (_followingController)
             return;
-        _openingForController = true;
+        _followingController = true;
         try
         {
-            // A workflow that is still starting would close or minimize what is opened here.
-            while (_running)
-                await Task.Delay(250);
-
-            var app = _settings.ControllerApp;
-            Log($"Controller connected: opening Steam Big Picture{(app != null ? $" and {app.ProcessName}" : "")}...");
-            _ = ToastWindow.ShowAsync("Controller connected", app != null ? $"Opening Steam and {app.ProcessName}" : "Opening Steam Big Picture");
-            var steam = SteamBigPicture.Open(Log);
-            if (app != null)
+            var waiting = false;
+            while (_controllerConnected != _openedForController)
             {
-                // Big Picture is what the controller is for, so it goes back in front if the maximized app covers it.
-                await new WorkflowRunner(_desktops, Log).OpenAppAsync(app, () =>
+                // A workflow that is still starting would close or minimize what is opened here.
+                if (_running)
                 {
-                    if (steam)
-                        SteamBigPicture.Open(Log);
-                });
+                    await Task.Delay(250);
+                    continue;
+                }
+
+                // An empty battery must not cost the player their game: wait for it to end, or the controller to return.
+                if (!_controllerConnected && SteamBigPicture.IsGameRunning())
+                {
+                    if (!waiting)
+                        Log("Controller disconnected, but a game is running: Steam and the app close once you quit it.");
+                    waiting = true;
+                    await Task.Delay(2000);
+                    continue;
+                }
+
+                waiting = false;
+                _openedForController = _controllerConnected;
+                try
+                {
+                    if (_openedForController)
+                        await OpenForControllerAsync();
+                    else
+                        await CloseForControllerAsync();
+                }
+                catch (Exception ex)
+                {
+                    Log($"Could not open or close everything for the controller: {ex.Message}");
+                    FileLog.Error("Following the controller failed", ex);
+                }
             }
-        }
-        catch (Exception ex)
-        {
-            Log($"Could not open everything for the controller: {ex.Message}");
-            FileLog.Error("Opening for a controller failed", ex);
         }
         finally
         {
-            _openingForController = false;
+            _followingController = false;
         }
+    }
+
+    private async Task OpenForControllerAsync()
+    {
+        _controllerOpenedApp = null;
+        var app = _settings.ControllerApp;
+        Log($"Controller connected: opening Steam Big Picture{(app != null ? $" and {app.ProcessName}" : "")}...");
+        _ = ToastWindow.ShowAsync("Controller connected", app != null ? $"Opening Steam and {app.ProcessName}" : "Opening Steam Big Picture");
+        var steam = SteamBigPicture.Open(Log);
+        if (app == null)
+            return;
+        // Big Picture is what the controller is for, so it goes back in front if the maximized app covers it.
+        _controllerOpenedApp = await new WorkflowRunner(_desktops, Log).OpenAppAsync(app, () =>
+        {
+            if (steam)
+                SteamBigPicture.Open(Log);
+        });
+    }
+
+    private async Task CloseForControllerAsync()
+    {
+        var app = _controllerOpenedApp;
+        _controllerOpenedApp = null;
+        Log($"Controller disconnected: closing Steam{(app != null ? $" and {app.Entry.ProcessName}" : "")}...");
+        _ = ToastWindow.ShowAsync("Controller disconnected", app != null ? $"Closing Steam and {app.Entry.ProcessName}" : "Closing Steam");
+        await Task.WhenAll(SteamBigPicture.CloseAsync(Log),
+            app != null ? new WorkflowRunner(_desktops, Log).CloseAppAsync(app) : Task.CompletedTask);
     }
 
     private async Task AutoRunAsync()

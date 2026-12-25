@@ -39,7 +39,7 @@ internal sealed class ControllerDialog : GlassForm
 
         AddRow(new Label
         {
-            Text = "Steam opens in Big Picture Mode. This app opens along with it.\n"
+            Text = "Steam opens in Big Picture Mode. This app opens and closes along with it.\n"
                    + "Open the app first to find it in the list, or browse for its .exe.",
             AutoSize = true, Margin = Padding.Empty,
         });

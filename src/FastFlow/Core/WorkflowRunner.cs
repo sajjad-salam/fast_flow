@@ -16,6 +16,11 @@ namespace FastFlow.Core;
 /// <param name="Settled">Completes once launched apps have stopped moving their windows and been put back.</param>
 internal sealed record RunResult(int Restored, int Total, Task Settled);
 
+/// <summary>An app opened by <see cref="WorkflowRunner.OpenAppAsync"/>.</summary>
+/// <param name="Launched">False when it already had its window open.</param>
+/// <param name="Before">The windows that were open before it.</param>
+internal sealed record OpenedApp(WindowEntry Entry, IntPtr Window, bool Launched, HashSet<IntPtr> Before);
+
 internal sealed class WorkflowRunner
 {
     private static readonly TimeSpan WindowTimeout = TimeSpan.FromSeconds(20);
@@ -391,8 +396,8 @@ internal sealed class WorkflowRunner
     /// it already has open is used instead of starting it again. Nothing else is touched.
     /// </summary>
     /// <param name="cameToFront">Called when maximizing the window put it in front of everything else.</param>
-    /// <returns>Whether the app's window was found.</returns>
-    public async Task<bool> OpenAppAsync(WindowEntry entry, Action cameToFront, CancellationToken token = default)
+    /// <returns>The app, for <see cref="CloseAppAsync"/>, or null when no window of it was found.</returns>
+    public async Task<OpenedApp?> OpenAppAsync(WindowEntry entry, Action cameToFront, CancellationToken token = default)
     {
         entry.ExecutablePath = FindUpdatedVersion(entry.ExecutablePath);
         var openWindows = WindowEnumerator.GetAppWindows();
@@ -406,16 +411,17 @@ internal sealed class WorkflowRunner
         var claimed = new HashSet<IntPtr>();
         var hwnd = FindWindowForFlow(entry, openWindows, claimed, hostedScripts, explorerTabs, target: null);
         var launched = hwnd == null;
+        var before = openWindows.Select(w => w.Handle).ToHashSet();
         if (launched)
         {
             if (!Launch(entry))
-                return false;
-            hwnd = await WaitForNewWindowAsync(entry, openWindows.Select(w => w.Handle).ToHashSet(), claimed,
+                return null;
+            hwnd = await WaitForNewWindowAsync(entry, before, claimed,
                 new WindowSnapshot(), token, fallbackToExisting: true);
             if (hwnd == null)
             {
                 _log($"  {entry.ProcessName}: no window appeared within {WindowTimeout.TotalSeconds:0}s.");
-                return false;
+                return null;
             }
             // Give the app a moment to finish restoring its own saved layout before we override it.
             await Task.Delay(500, token);
@@ -450,7 +456,27 @@ internal sealed class WorkflowRunner
                     await SetStateAsync();
             }
         }
-        return true;
+        return new OpenedApp(entry, window, launched, before);
+    }
+
+    /// <summary>
+    /// Closes the window of an app opened by <see cref="OpenAppAsync"/>, like clicking its X button. Other windows of the
+    /// same app stay open.
+    /// </summary>
+    public async Task CloseAppAsync(OpenedApp app, CancellationToken token = default)
+    {
+        var open = WindowEnumerator.GetAppWindows();
+        var windows = open.Where(w => w.Handle == app.Window).ToList();
+        // The window it started with may have been a splash or sign-in screen that made way for the real one.
+        if (windows.Count == 0 && app.Launched)
+            windows = open.Where(w => !app.Before.Contains(w.Handle) && Matches(app.Entry, w)).ToList();
+        if (windows.Count == 0)
+        {
+            _log($"  {app.Entry.ProcessName}: already closed.");
+            return;
+        }
+        var others = open.Except(windows).Select(w => w.Handle).ToHashSet();
+        await AppCloser.CloseAllAsync(windows, Array.Empty<string>(), others, _log, token);
     }
 
     /// <summary>
