@@ -9,7 +9,7 @@ namespace FastFlow.Core;
 /// </summary>
 internal sealed class ControllerMonitor : IDisposable
 {
-    private readonly System.Windows.Forms.Timer _timer = new() { Interval = 1500 };
+    private readonly System.Windows.Forms.Timer _timer = new() { Interval = 500 };
     private readonly ControllerTracker _tracker = new();
     private bool _xinputAvailable = true;
 
@@ -18,7 +18,7 @@ internal sealed class ControllerMonitor : IDisposable
     /// <summary>A controller was connected while no other one was in use.</summary>
     public event Action? Connected;
 
-    /// <summary>The last controller in use has been gone for about 10 seconds.</summary>
+    /// <summary>The last controller in use has been gone for about 3 seconds.</summary>
     public event Action? Disconnected;
 
     /// <summary>Starts or stops watching. A controller that is already connected when it starts doesn't count.</summary>
@@ -133,10 +133,10 @@ internal sealed class ControllerTracker
     public const string XInputId = "XInput";
 
     /// <summary>
-    /// A controller has to be missing for this many polls (about 10 seconds) to count as disconnected, so that a
+    /// A controller has to be missing for this many polls (about 3 seconds) to count as disconnected, so that a
     /// wireless dropout in the middle of a game doesn't close and reopen everything.
     /// </summary>
-    private const int PollsUntilGone = 7;
+    private const int PollsUntilGone = 6;
 
     /// <summary>Known controllers, with the number of polls each has been missing.</summary>
     private readonly Dictionary<string, int> _known = new(StringComparer.OrdinalIgnoreCase);

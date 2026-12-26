@@ -9,6 +9,9 @@ internal static class SteamBigPicture
     private const string Url = "steam://open/bigpicture";
     private const string SteamKey = @"Software\Valve\Steam";
     private static readonly TimeSpan ExitTimeout = TimeSpan.FromSeconds(30);
+    private static readonly TimeSpan RetryDelay = TimeSpan.FromSeconds(1);
+    private const int MaxAttempts = 5;
+    private static readonly TimeSpan PollInterval = TimeSpan.FromMilliseconds(100);
 
     /// <returns>False when Steam isn't installed or could not be started.</returns>
     public static bool Open(Action<string> log)
@@ -33,6 +36,27 @@ internal static class SteamBigPicture
             log($"Could not open Steam Big Picture: {ex.Message}");
             return false;
         }
+    }
+
+    /// <summary>
+    /// Like <see cref="Open"/>, and makes sure Steam really starts: one that is still shutting down can swallow the
+    /// request, so it is sent again every second until Steam runs (which normally shows within a fraction of a second).
+    /// </summary>
+    public static async Task<bool> OpenAndConfirmAsync(Action<string> log)
+    {
+        for (var attempt = 0; attempt < MaxAttempts; attempt++)
+        {
+            if (!Open(log))
+                return false;
+            var timer = Stopwatch.StartNew();
+            while (timer.Elapsed < RetryDelay)
+            {
+                if (IsSteamRunning())
+                    return true;
+                await Task.Delay(PollInterval);
+            }
+        }
+        return true; // asked for, but slow to start, e.g. because it is updating itself
     }
 
     /// <summary>Whether a game started from Steam is running now.</summary>
@@ -61,15 +85,27 @@ internal static class SteamBigPicture
 
         var timer = Stopwatch.StartNew();
         while (IsSteamRunning() && timer.Elapsed < ExitTimeout)
-            await Task.Delay(500);
+            await Task.Delay(PollInterval);
         log(IsSteamRunning() ? "  Steam is still open (it may be finishing something)." : "  Steam: closed.");
     }
 
+    /// <summary>
+    /// Goes by the process id Steam registers while it runs, not by whether there is a steam.exe: after exiting, an
+    /// empty steam.exe can linger for half a minute, which doesn't keep Steam from starting again.
+    /// </summary>
     private static bool IsSteamRunning()
     {
-        var processes = Process.GetProcessesByName("steam");
-        foreach (var process in processes)
-            process.Dispose();
-        return processes.Length > 0;
+        using var key = Registry.CurrentUser.OpenSubKey(SteamKey + @"\ActiveProcess");
+        if (key?.GetValue("pid") is not int pid || pid == 0)
+            return false;
+        try
+        {
+            using var process = Process.GetProcessById(pid);
+            return process.ProcessName.Equals("steam", StringComparison.OrdinalIgnoreCase);
+        }
+        catch (Exception ex) when (ex is ArgumentException or InvalidOperationException)
+        {
+            return false; // left over from a crash
+        }
     }
 }

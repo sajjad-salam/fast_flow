@@ -93,7 +93,7 @@ Click **Also open an app...** to pick one more app to open with it, from the app
 
 When you disconnect the controller (or switch it off), both close again: Steam exits, and the app's window is closed as if you clicked its X, even if they were already open before you connected it. If a Steam game is running, FastFlow waits until you quit it, so an empty battery doesn't end your game; reconnecting the controller in the meantime keeps everything open.
 
-It works while FastFlow is open or in the tray, so also turn on *Start with Windows* to have it always ready. A controller that is already connected when FastFlow starts (or when you turn the option on) doesn't open anything until you reconnect it, and it has to be off for about 10 seconds to count as disconnected, so a short wireless dropout during a game is ignored.
+It works while FastFlow is open or in the tray, so also turn on *Start with Windows* to have it always ready. A controller that is already connected when FastFlow starts (or when you turn the option on) doesn't open anything until you reconnect it, and it has to be off for about 3 seconds to count as disconnected, so a short wireless dropout during a game is ignored.
 
 ### Desktop after run
 

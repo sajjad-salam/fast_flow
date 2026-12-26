@@ -909,15 +909,27 @@ internal sealed class MainForm : GlassForm
         var app = _settings.ControllerApp;
         Log($"Controller connected: opening Steam Big Picture{(app != null ? $" and {app.ProcessName}" : "")}...");
         _ = ToastWindow.ShowAsync("Controller connected", app != null ? $"Opening Steam and {app.ProcessName}" : "Opening Steam Big Picture");
-        var steam = SteamBigPicture.Open(Log);
+        var steam = SteamBigPicture.OpenAndConfirmAsync(Log);
         if (app == null)
+        {
+            await steam;
             return;
+        }
         // Big Picture is what the controller is for, so it goes back in front if the maximized app covers it.
         _controllerOpenedApp = await new WorkflowRunner(_desktops, Log).OpenAppAsync(app, () =>
         {
-            if (steam)
+            if (steam is { IsCompletedSuccessfully: true, Result: true })
                 SteamBigPicture.Open(Log);
         });
+        await steam;
+
+        // Remember what the window of an app that was browsed to looks like, to recognise it right away next time.
+        if (_controllerOpenedApp is { } opened && app.WindowClass.Length == 0
+            && WindowEnumerator.GetClass(opened.Window) is { Length: > 0 } windowClass and not "CabinetWClass")
+        {
+            app.WindowClass = windowClass;
+            SaveSettings();
+        }
     }
 
     private async Task CloseForControllerAsync()
